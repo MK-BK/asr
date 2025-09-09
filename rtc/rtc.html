@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>实时语音识别客户端</title>
+    <style>
+        /* 样式代码不变 */
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background-color: #f4f7f9; text-align: center; padding-top: 50px; color: #333; }
+        h1 { color: #2c3e50; }
+        #server-url-container { margin-bottom: 20px; }
+        #server-url-container label { font-weight: bold; }
+        #server-url-container input { padding: 8px; font-size: 16px; width: 400px; border-radius: 5px; border: 1px solid #ccc; }
+        #controls button { padding: 15px 30px; font-size: 18px; cursor: pointer; border: none; border-radius: 8px; margin: 10px; transition: background-color 0.3s, transform 0.1s; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        #startButton { background-color: #28a745; color: white; }
+        #startButton:disabled { background-color: #a5d6a7; cursor: not-allowed;}
+        #stopButton { background-color: #dc3545; color: white; }
+        #stopButton:disabled { background-color: #f8d7da; cursor: not-allowed;}
+        #status { margin-top: 20px; font-size: 1.2em; color: #555; height: 30px; font-weight: bold; }
+        #results-container { margin-top: 20px; padding: 0; max-width: 600px; margin-left: auto; margin-right: auto; }
+        #resultsTextarea { width: 100%; height: 200px; padding: 15px; border: 1px solid #dfe6e9; background-color: #fff; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); font-size: 1.1em; line-height: 1.6; resize: vertical; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+    <h1>实时语音识别客户端</h1>
+    
+    <div id="server-url-container">
+        <label for="server-url">服务器地址:</label>
+        <input type="text" id="server-url" value="ws://localhost:8080/ws">
+    </div>
+
+    <div id="controls">
+        <button id="startButton">开始识别</button>
+        <button id="stopButton" disabled>停止识别</button>
+    </div>
+
+    <div id="status">状态: 未连接</div>
+
+    <h2>识别结果:</h2>
+    <div id="results-container">
+        <textarea id="resultsTextarea" readonly></textarea>
+    </div>
+
+    <script>
+        const startButton = document.getElementById('startButton');
+        const stopButton = document.getElementById('stopButton');
+        const statusDiv = document.getElementById('status');
+        const resultsTextarea = document.getElementById('resultsTextarea');
+        const serverUrlInput = document.getElementById('server-url');
+        
+        let localStream = null;
+        let audioContext = null;
+        let scriptProcessor = null;
+        let websocket = null;
+
+        // 【JS 核心修正】全新的状态管理
+        let fullText = ''; // 存储所有已确认的句子
+        let lastSentenceFinal = true; // 标记上一句是否已经结束
+
+        const bufferSize = 4096;
+
+        startButton.onclick = async () => {
+            if (websocket) return;
+
+            // 重置状态
+            resultsTextarea.value = '';
+            fullText = '';
+            lastSentenceFinal = true;
+
+            startButton.disabled = true;
+            serverUrlInput.disabled = true;
+            statusDiv.textContent = '状态: 请求麦克风权限...';
+
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                statusDiv.textContent = '状态: 正在连接服务器...';
+
+                const wsUrl = serverUrlInput.value;
+                websocket = new WebSocket(wsUrl);
+
+                websocket.onopen = () => {
+                    console.log("WebSocket 连接已打开。");
+                    statusDiv.textContent = '状态: 连接成功，请开始说话...';
+                    stopButton.disabled = false;
+                    startSendingAudio();
+                };
+
+                // 【JS 核心修正】全新的 onmessage 逻辑
+                websocket.onmessage = (event) => {
+                    const result = JSON.parse(event.data);
+                    console.log("收到结果:", result);
+                    const currentText = result.text || '';
+
+                    if (result.type === 'intermediate') {
+                        // 如果上一句是最终句，那么这次的中间结果需要另起一行
+                        if (lastSentenceFinal) {
+                            resultsTextarea.value = fullText + currentText;
+                        } else {
+                            // 如果上一句也是中间句，我们需要找到 fullText 中最后一句并替换它
+                            const lastNewlineIndex = fullText.lastIndexOf('\n');
+                            const baseText = lastNewlineIndex === -1 ? '' : fullText.substring(0, lastNewlineIndex + 1);
+                            resultsTextarea.value = baseText + currentText;
+                        }
+                        lastSentenceFinal = false;
+
+                    } else if (result.type === 'final') {
+                        // 如果上一句是最终句，直接追加
+                        if (lastSentenceFinal) {
+                            fullText += currentText + '\n';
+                        } else {
+                            // 如果上一句是中间句，替换掉最后那句不完整的
+                            const lastNewlineIndex = fullText.lastIndexOf('\n');
+                            const baseText = lastNewlineIndex === -1 ? '' : fullText.substring(0, lastNewlineIndex + 1);
+                            fullText = baseText + currentText + '\n';
+                        }
+                        resultsTextarea.value = fullText;
+                        lastSentenceFinal = true;
+                    }
+
+                    resultsTextarea.scrollTop = resultsTextarea.scrollHeight;
+                };
+
+                websocket.onclose = () => {
+                    console.log("WebSocket 连接已关闭。");
+                    stop();
+                };
+
+                websocket.onerror = (error) => {
+                    console.error("WebSocket 错误:", error);
+                    statusDiv.textContent = '状态: 连接错误';
+                    stop();
+                };
+
+            } catch (error) {
+                console.error("启动失败:", error);
+                statusDiv.textContent = `错误: ${error.message}`;
+                startButton.disabled = false;
+                serverUrlInput.disabled = false;
+            }
+        };
+
+        function startSendingAudio() {
+            // ... (此函数无需修改) ...
+            if (!localStream) return;
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            console.log(`关键诊断信息 -> 浏览器 AudioContext 采样率: ${audioContext.sampleRate} Hz`);
+            const source = audioContext.createMediaStreamSource(localStream);
+            scriptProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+            scriptProcessor.onaudioprocess = (event) => {
+                if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
+                const inputData = event.inputBuffer.getChannelData(0);
+                const int16Buffer = new Int16Array(inputData.length);
+                for (let i = 0; i < inputData.length; i++) {
+                    int16Buffer[i] = Math.max(-1, Math.min(1, inputData[i])) * 32767;
+                }
+                websocket.send(int16Buffer.buffer);
+            };
+            source.connect(scriptProcessor);
+            scriptProcessor.connect(audioContext.destination);
+        }
+
+        function stop() {
+            // ... (此函数无需修改) ...
+            if (statusDiv.textContent === '状态: 已断开') return;
+            stopButton.disabled = true;
+            startButton.disabled = false;
+            serverUrlInput.disabled = false;
+            statusDiv.textContent = '状态: 已断开';
+            if (websocket) { websocket.close(); websocket = null; }
+            if (scriptProcessor) { scriptProcessor.disconnect(); scriptProcessor = null; }
+            if (audioContext) { audioContext.close().catch(console.error); audioContext = null; }
+            if (localStream) { localStream.getTracks().forEach(track => track.stop()); localStream = null; }
+        }
+
+        stopButton.onclick = stop;
+    </script>
+</body>
+</html>

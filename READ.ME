@@ -1,0 +1,36 @@
+语音转文本调研方案:
+    语音识别主要分为两个场景:
+        实时语音场景, 调研方案如下:
+            1、使用dashscope 调用阿里的ASR服务，在线进行语音转文字的识别，在调用在线qwen-mt-turbo进行翻译 
+                a、通过浏览器播放TED视频，并通过代码的方式，实时监听视频的音频输出
+                b、将音频输入经由模型进行处理，通过比对视频的字幕输出和程序日志的输出
+                优点：会实时的输出识别到音频内容，并且在感知到完整的句子时，会是在代码层进行提示，对于后续对接翻译模型比较有用
+
+            2、通过faster_whisper对输入的音频进行识别处理，在语音转文字的识别上延迟比较高
+
+            3、SeamlessM4T-v2 一体化的大模型功能测试，其中包含了语音转文字，从功能上来说比较齐全，比如可以将英文的语音直接转为中文的文字
+                a、语音识别的功能，英文的音频转识别为英文文本，在识别这一部分效果不太好，后续还需调研
+
+            4、集成python的RealtimeSTT，RealtimeSTT 本质上是封装了ASR的识别模型，以及使用webrtcvad和silero VAD两重VAD对音频进行处理
+                a、RealtimeSTT针对英文的识别度比较好，但是对中文的支持不太好
+                b、RealtimeSTT只有在识别到一句完整的语句后，才会进行输出
+
+            5、调用iic/speech_paraformer_asr_nat-zh-cn-16k-common-vocab8404-online流式模型，在调试过程中，无法识别有效数据
+
+            6、调用本地的ASR进行语音转文本的识别
+                a、在实时语音的场景中，需要在代码层面对音频流进行切分，如果切分的过小，在ASR的识别上准确度比较低，所以需引入了webrtcvad和silero VAD对音频进行处理并根据一定的逻辑对音频块进行缓存，在达到预设的阈值后，在交给ASR进行识别
+                b、本地ASR识别主要对比的模型是iic/speech_paraformer和iic/SenseVoiceSmall, 两者在具体的测试中针对语音的识别效果上基本一致，SenseVoiceSmall可能拥有更多的功能，包括富文本识别
+
+        离线文件场景, 调研方案如下:
+            1、主要调研的模型是iic/speech_paraformer和iic/SenseVoiceSmall，在测试
+
+    翻译模型调研结果如下:
+        1、阿里在线翻译模型：qwen-mt-turbo
+        2、字节翻译模型：ByteDance-Seed/Seed-X-PPO-7B
+        3、腾讯翻译模型：tencent/Hunyuan-MT-7B
+
+        同样的文本翻译：
+            1、从翻译时间上排行: qwen-mt-turbo > ByteDance-Seed/Seed-X-PPO-7B =  tencent/Hunyuan-MT-7B, qwen-mt-turbo 模型翻译时间最短， 其他两个模型时间一致
+            2、从翻译效果上看, 主要对比后面两种模型, 在翻译文本中包含口语化的语句时， tencent/Hunyuan-MT-7B的翻译效果优于ByteDance-Seed/Seed-X-PPO-7B（测试的场景为中文翻译为英文）
+
+            
